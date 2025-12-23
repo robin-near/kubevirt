@@ -76,6 +76,63 @@ var _ = Describe("Address Pool", func() {
 			Expect(pool.Pop(resource1)).To(Equal(pciAddresses1))
 		})
 	})
+
+	It("succeeds to pop all addresses from a resource with multiple devices (IOMMU group scenario)", func() {
+		nvswitchAddresses := []string{"0000:bd:00.0", "0000:be:00.0", "0000:bf:00.0", "0000:c0:00.0"}
+		env := []envData{newResourceEnv(resourcePrefix, resource0, nvswitchAddresses...)}
+		withEnvironmentContext(env, func() {
+			pool := hostdevice.NewAddressPool(resourcePrefix, []string{resource0})
+			addresses, err := pool.PopAll(resource0)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(addresses).To(HaveLen(4))
+			Expect(addresses).To(ContainElement("0000:bd:00.0"))
+			Expect(addresses).To(ContainElement("0000:be:00.0"))
+			Expect(addresses).To(ContainElement("0000:bf:00.0"))
+			Expect(addresses).To(ContainElement("0000:c0:00.0"))
+
+			// Pool should be empty after PopAll
+			_, err = pool.Pop(resource0)
+			Expect(err).To(HaveOccurred())
+		})
+	})
+
+	It("fails to pop all addresses from non-existent resource", func() {
+		pool := hostdevice.NewAddressPool(resourcePrefix, []string{resource0})
+		addresses, err := pool.PopAll("non-existent-resource")
+		Expect(err).To(HaveOccurred())
+		Expect(addresses).To(BeNil())
+	})
+
+	It("fails to pop all addresses from resource with no addresses", func() {
+		env := []envData{newResourceEnv(resourcePrefix, resource0)}
+		withEnvironmentContext(env, func() {
+			pool := hostdevice.NewAddressPool(resourcePrefix, []string{resource0})
+			addresses, err := pool.PopAll(resource0)
+			Expect(err).To(HaveOccurred())
+			Expect(addresses).To(BeNil())
+		})
+	})
+
+	It("succeeds to pop all addresses and they are removed from all resources when shared", func() {
+		// Test the case where same address might be in multiple resources
+		sharedAddress := "0000:81:01.0"
+		env := []envData{
+			newResourceEnv(resourcePrefix, resource0, sharedAddress, pciAddresses1),
+			newResourceEnv(resourcePrefix, resource1, sharedAddress),
+		}
+		withEnvironmentContext(env, func() {
+			pool := hostdevice.NewAddressPool(resourcePrefix, []string{resource0, resource1})
+			addresses, err := pool.PopAll(resource1)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(addresses).To(HaveLen(1))
+			Expect(addresses[0]).To(Equal(sharedAddress))
+
+			// Shared address should be removed from resource0 as well
+			address, err := pool.Pop(resource0)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(address).To(Equal(pciAddresses1)) // Only the non-shared address remains
+		})
+	})
 })
 
 func newResourceEnv(prefix, resourceName string, addresses ...string) envData {

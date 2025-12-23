@@ -77,8 +77,8 @@ func createHostDevicesMetadata(vmiGPUs []v1.GPU) []hostdevice.HostDeviceMetaData
 
 // validateCreationOfDevicePluginsDevices validates that all specified GPU/s have a matching host-device.
 // On validation failure, an error is returned.
-// The validation assumes that the assignment of a device to a specified GPU is correct,
-// therefore a simple quantity check is sufficient.
+// Note: With IOMMU groups, one GPU spec can result in multiple host devices (e.g., NVSwitch),
+// so we validate that we have at least as many devices as GPU specs, but allow for more.
 func validateCreationOfDevicePluginsDevices(gpus []v1.GPU, hostDevices []api.HostDevice) error {
 	var gpusWithDP []v1.GPU
 	for _, gpu := range gpus {
@@ -87,9 +87,12 @@ func validateCreationOfDevicePluginsDevices(gpus []v1.GPU, hostDevices []api.Hos
 		}
 	}
 
-	if len(gpusWithDP) > 0 && len(gpusWithDP) != len(hostDevices) {
+	// Allow for IOMMU groups: number of devices >= number of GPU specs
+	// (one GPU spec can create multiple devices when they share an IOMMU group)
+	if len(gpusWithDP) > 0 && len(hostDevices) < len(gpusWithDP) {
 		return fmt.Errorf(
-			"the number of device plugin GPU/s do not match the number of devices:\nGPU: %v\nDevice: %v", gpusWithDP, hostDevices,
+			"insufficient host devices created for GPU specs (expected at least %d, got %d):\nGPU: %v\nDevice: %v",
+			len(gpusWithDP), len(hostDevices), gpusWithDP, hostDevices,
 		)
 	}
 	return nil

@@ -73,3 +73,19 @@ func (p *PCIAddressWithNetworkStatusPool) Pop(networkName string) (string, error
 	delete(p.networkPCIMap, networkName)
 	return pciAddress, nil
 }
+
+// PopAll gets all PCI addresses available for a particular SR-IOV network.
+// For SR-IOV, each network typically has only one PCI address, so this returns
+// a slice with that single address.
+func (p *PCIAddressWithNetworkStatusPool) PopAll(networkName string) ([]string, error) {
+	pciAddress, exists := p.networkPCIMap[networkName]
+	if !exists {
+		return nil, fmt.Errorf("PCI-Address for SR-IOV network %q not found", networkName)
+	}
+
+	if pciAddress == "" {
+		return nil, fmt.Errorf("failed to allocate SR-IOV PCI address for network %q", networkName)
+	}
+	delete(p.networkPCIMap, networkName)
+	return []string{pciAddress}, nil
+}

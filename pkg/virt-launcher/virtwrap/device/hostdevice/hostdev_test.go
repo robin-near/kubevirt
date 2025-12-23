@@ -196,10 +196,20 @@ var _ = Describe("HostDevice", func() {
 			pool.AddResource(resourceName0, uuid0, uuid1)
 
 			hostDevices, err := hostdevice.CreateMDEVHostDevices(hostDevicesMetaData, pool, true)
-			expectHostDevice1.Display = "on"
-			expectHostDevice1.RamFB = "on"
 
-			Expect(hostDevices, err).To(Equal([]api.HostDevice{expectHostDevice1}))
+			// With PopAll(), when single metadata entry has multiple addresses, all devices are created
+			// Only the first device gets display and ramfb turned on by default
+			expectDevice1 := expectHostDevice1
+			expectDevice1.Alias = api.NewUserDefinedAlias(aliasPrefix + devName0 + "-dev0")
+			expectDevice1.Display = "on"
+			expectDevice1.RamFB = "on"
+
+			expectDevice2 := expectHostDevice2
+			expectDevice2.Alias = api.NewUserDefinedAlias(aliasPrefix + devName0 + "-dev1")
+			expectDevice2.Display = ""
+			expectDevice2.RamFB = ""
+
+			Expect(hostDevices, err).To(Equal([]api.HostDevice{expectDevice1, expectDevice2}))
 		})
 
 		It("makes sure that only one ramfb is configured with 2 vGPU devices", func() {
@@ -260,7 +270,18 @@ var _ = Describe("HostDevice", func() {
 
 			hostDevices, err := hostdevice.CreateMDEVHostDevices(hostDevicesMetaData, pool, true)
 
-			Expect(hostDevices, err).To(Equal([]api.HostDevice{expectHostDevice1}))
+			// With PopAll(), when single metadata entry has multiple addresses, all devices are created
+			expectDevice1 := expectHostDevice1
+			expectDevice1.Alias = api.NewUserDefinedAlias(aliasPrefix + devName0 + "-dev0")
+			expectDevice1.Display = ""
+			expectDevice1.RamFB = ""
+
+			expectDevice2 := expectHostDevice2
+			expectDevice2.Alias = api.NewUserDefinedAlias(aliasPrefix + devName0 + "-dev1")
+			expectDevice2.Display = ""
+			expectDevice2.RamFB = ""
+
+			Expect(hostDevices, err).To(Equal([]api.HostDevice{expectDevice1, expectDevice2}))
 		})
 
 		It("creates 2 PCI devices that are connected to different resources", func() {
@@ -307,4 +328,21 @@ func (p *stubAddressPool) Pop(resource string) (string, error) {
 	p.addresses[resource] = addresses[1:]
 
 	return address, nil
+}
+
+func (p *stubAddressPool) PopAll(resource string) ([]string, error) {
+	addresses, exists := p.addresses[resource]
+	if !exists {
+		return nil, fmt.Errorf("no resource: %s", resource)
+	}
+	if len(addresses) == 0 {
+		return nil, fmt.Errorf("pool is empty")
+	}
+
+	// Return all addresses and clear the resource
+	result := make([]string, len(addresses))
+	copy(result, addresses)
+	p.addresses[resource] = nil
+
+	return result, nil
 }

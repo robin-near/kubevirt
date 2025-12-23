@@ -83,6 +83,33 @@ func (p *AddressPool) Pop(resource string) (string, error) {
 	return "", fmt.Errorf("no more addresses to allocate for resource %s", resource)
 }
 
+// PopAll gets all addresses available for a particular resource and removes
+// them from the pool. This is used for IOMMU groups where multiple PCI devices
+// must be allocated together for proper VFIO passthrough.
+func (p *AddressPool) PopAll(resource string) ([]string, error) {
+	addresses, exists := p.addressesByResource[resource]
+	if !exists {
+		return nil, fmt.Errorf("resource %s does not exist", resource)
+	}
+
+	if len(addresses) == 0 {
+		return nil, fmt.Errorf("no addresses to allocate for resource %s", resource)
+	}
+
+	// Get all addresses for this resource
+	result := make([]string, len(addresses))
+	copy(result, addresses)
+
+	// Remove all these addresses from all resources (in case of sharing)
+	for _, addr := range result {
+		for resourceName, resourceAddresses := range p.addressesByResource {
+			p.addressesByResource[resourceName] = filterOutAddress(resourceAddresses, addr)
+		}
+	}
+
+	return result, nil
+}
+
 func filterOutAddress(addrs []string, addr string) []string {
 	var res []string
 	for _, a := range addrs {
@@ -106,4 +133,9 @@ func NewBestEffortAddressPool(pool AddressPooler) *BestEffortAddressPool {
 func (p *BestEffortAddressPool) Pop(resource string) (string, error) {
 	address, _ := p.pool.Pop(resource)
 	return address, nil
+}
+
+func (p *BestEffortAddressPool) PopAll(resource string) ([]string, error) {
+	addresses, _ := p.pool.PopAll(resource)
+	return addresses, nil
 }

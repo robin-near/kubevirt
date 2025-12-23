@@ -46,6 +46,7 @@ type createHostDevice func(HostDeviceMetaData, string) (*api.HostDevice, error)
 
 type AddressPooler interface {
 	Pop(key string) (value string, err error)
+	PopAll(key string) (values []string, err error)
 }
 
 func CreatePCIHostDevices(hostDevicesData []HostDeviceMetaData, pciAddrPool AddressPooler) ([]api.HostDevice, error) {
@@ -90,29 +91,65 @@ func createHostDevices(hostDevicesData []HostDeviceMetaData, addrPool AddressPoo
 		hostDevicesAddresses []string
 	)
 
+	// Count how many times each resource is requested
+	resourceCounts := make(map[string]int)
 	for _, hostDeviceData := range hostDevicesData {
-		address, err := addrPool.Pop(hostDeviceData.ResourceName)
+		resourceCounts[hostDeviceData.ResourceName]++
+	}
+
+	for _, hostDeviceData := range hostDevicesData {
+		var addresses []string
+		var err error
+
+		// If this resource is only requested once, use PopAll() to get all addresses
+		// (important for IOMMU groups where multiple PCI devices must be allocated together)
+		// Otherwise, use Pop() to get one address at a time (normal multi-device case)
+		if resourceCounts[hostDeviceData.ResourceName] == 1 {
+			addresses, err = addrPool.PopAll(hostDeviceData.ResourceName)
+		} else {
+			var address string
+			address, err = addrPool.Pop(hostDeviceData.ResourceName)
+			if err == nil && address != "" {
+				addresses = []string{address}
+			}
+		}
+
 		if err != nil {
 			return nil, fmt.Errorf(failedCreateHostDeviceFmt, hostDeviceData.Name, err)
 		}
 
-		// if pop succeeded but the address is empty, ignore the device and let the caller
+		// if Pop/PopAll succeeded but returned empty addresses, ignore the device and let the caller
 		// decide if this is acceptable or not.
-		if address == "" {
+		if len(addresses) == 0 {
 			continue
 		}
 
-		hostDevice, err := createHostDev(hostDeviceData, address)
-		if err != nil {
-			return nil, fmt.Errorf(failedCreateHostDeviceFmt, hostDeviceData.Name, err)
-		}
-		if hostDeviceData.DecorateHook != nil {
-			if err := hostDeviceData.DecorateHook(hostDevice); err != nil {
-				return nil, fmt.Errorf(failedCreateHostDeviceFmt, hostDeviceData.Name, err)
+		// Create one host device per address (important for IOMMU groups)
+		for i, address := range addresses {
+			// if the address is empty, skip it
+			if address == "" {
+				continue
 			}
+
+			// For multi-device IOMMU groups, create unique metadata per device
+			deviceMetadata := hostDeviceData
+			if len(addresses) > 1 {
+				// Append index to make device names unique (e.g., "nvswitch-dev0", "nvswitch-dev1")
+				deviceMetadata.Name = fmt.Sprintf("%s-dev%d", hostDeviceData.Name, i)
+			}
+
+			hostDevice, err := createHostDev(deviceMetadata, address)
+			if err != nil {
+				return nil, fmt.Errorf(failedCreateHostDeviceFmt, deviceMetadata.Name, err)
+			}
+			if deviceMetadata.DecorateHook != nil {
+				if err := deviceMetadata.DecorateHook(hostDevice); err != nil {
+					return nil, fmt.Errorf(failedCreateHostDeviceFmt, deviceMetadata.Name, err)
+				}
+			}
+			hostDevices = append(hostDevices, *hostDevice)
+			hostDevicesAddresses = append(hostDevicesAddresses, address)
 		}
-		hostDevices = append(hostDevices, *hostDevice)
-		hostDevicesAddresses = append(hostDevicesAddresses, address)
 	}
 
 	if len(hostDevices) > 0 {
